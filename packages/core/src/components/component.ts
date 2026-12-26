@@ -1,7 +1,9 @@
 import { component } from '../framework/hooks/index.js';
 
-import type { ComponentDefinition } from '../lib/components/componentDefinition.js';
-import type { MessageActionRowComponentBuilder } from 'discord.js';
+import type {
+  AllowedComponentBuilders,
+  ComponentDefinition,
+} from '../lib/components/componentDefinition.js';
 
 /**
  * @deprecated Please use {@link import('src/index.js').useComponentHandler} instead.
@@ -11,7 +13,7 @@ import type { MessageActionRowComponentBuilder } from 'discord.js';
  * Useful for making custom components.
  */
 export function Component<
-  Builder extends MessageActionRowComponentBuilder,
+  Builder extends AllowedComponentBuilders,
   Cached extends boolean = boolean,
 >(props: ComponentDefinition<Builder, Cached>) {
   return component(props);

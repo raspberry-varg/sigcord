@@ -1,13 +1,15 @@
 import type { MessageComponentCallback } from './messageComponentCallback.js';
-import type { MappedInteractionTypes, MessageActionRowComponentBuilder } from 'discord.js';
+import type { MappedInteractionTypes, MessageActionRowComponentBuilder, OverflowMenuBuilder } from 'discord.js';
+
+export type AllowedComponentBuilders = Exclude<MessageActionRowComponentBuilder, OverflowMenuBuilder>;
 
 type InteractionFromBuilder<
-  Builder extends MessageActionRowComponentBuilder,
+  Builder extends AllowedComponentBuilders,
   Cached extends boolean,
 > = MappedInteractionTypes<Cached>[NonNullable<Builder['data']['type']>];
 
 export interface ComponentDefinition<
-  Builder extends MessageActionRowComponentBuilder,
+  Builder extends AllowedComponentBuilders,
   Cached extends boolean = boolean,
 > {
   /**

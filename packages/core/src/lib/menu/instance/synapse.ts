@@ -2,7 +2,10 @@ import { PatchTarget } from '../../../framework/patchTarget.js';
 import { STATIC_RENDER_SYNAPSE } from '../../render/staticRenderSynapse.js';
 
 import type { UnionToIntersection } from '../../../util/types.js';
-import type { ComponentDefinition } from '../../components/componentDefinition.js';
+import type {
+  AllowedComponentBuilders,
+  ComponentDefinition,
+} from '../../components/componentDefinition.js';
 import type { Context } from '../../contexts/context.js';
 import type {
   ModalHandlingOptions,
@@ -22,7 +25,6 @@ import type { MenuContext } from './menuContext.js';
 import type {
   AwaitModalSubmitOptions,
   EmbedBuilder,
-  MessageActionRowComponentBuilder,
   MessageComponentBuilder,
   ModalBuilder,
   ModalSubmitInteraction,
@@ -52,7 +54,7 @@ export interface Synapse {
    * - Binds a given handler to a component via its id.
    * @returns The provided component builder.
    */
-  component<Builder extends MessageActionRowComponentBuilder, Cached extends boolean = boolean>(
+  component<Builder extends AllowedComponentBuilders, Cached extends boolean = boolean>(
     definition: ComponentDefinition<Builder, Cached>,
   ): Builder;
   swap(toViewId: string, ...args: unknown[]): void;

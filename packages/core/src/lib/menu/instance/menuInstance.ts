@@ -3,7 +3,6 @@ import {
   AwaitModalSubmitOptions,
   CollectedMessageInteraction,
   EmbedBuilder,
-  MessageActionRowComponentBuilder,
   MessageComponentBuilder,
   MessageFlags,
   MessageFlagsBitField,
@@ -18,7 +17,10 @@ import { assert, assertAndReturn } from '../../../util/asserts.js';
 import { SingleEvent } from '../../../util/singleEvent.js';
 import { SYNAPSE_CONTEXT_ID } from '../../builtins/currentSynapse.js';
 import { AutoComponentId } from '../../components/autocomponents.js';
-import { ComponentDefinition } from '../../components/componentDefinition.js';
+import {
+  type AllowedComponentBuilders,
+  ComponentDefinition,
+} from '../../components/componentDefinition.js';
 import { NamedIdGenerator } from '../../ids/namedIdGenerator.js';
 import {
   ModalHandlingOptions,
@@ -268,7 +270,7 @@ export class MenuInstance<ViewId extends string = string, AllProps extends Props
     const initialView = this.getView(options.view ?? this.initialViewId);
     assert(
       !('isSubView' in initialView) || !initialView.isSubView,
-      `Tried to render subview "${initialView.id}" directly. ` + 'Subviews must be swapped into.',
+      `Tried to render subview "${initialView.id}" directly. Subviews must be swapped into.`,
     );
     this.renderer.queueViewSwap(initialView as View, []);
     this.patcher.mountInteraction(this.getInteractionToPatch());
@@ -491,7 +493,7 @@ export class MenuInstance<ViewId extends string = string, AllProps extends Props
       this.renderer.queueViewSwap(view as View, args);
     }
   }
-  component<Builder extends MessageActionRowComponentBuilder, Cached extends boolean = boolean>(
+  component<Builder extends AllowedComponentBuilders, Cached extends boolean = boolean>(
     definition: ComponentDefinition<Builder, Cached>,
   ): Builder {
     const componentId = this.createComponentId(definition.id || this.getNextUniqueComponentId());
