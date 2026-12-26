@@ -1,7 +1,14 @@
 import type { MessageComponentCallback } from './messageComponentCallback.js';
-import type { MappedInteractionTypes, MessageActionRowComponentBuilder, OverflowMenuBuilder } from 'discord.js';
+import type {
+  MappedInteractionTypes,
+  MessageActionRowComponentBuilder,
+  OverflowMenuBuilder,
+} from 'discord.js';
 
-export type AllowedComponentBuilders = Exclude<MessageActionRowComponentBuilder, OverflowMenuBuilder>;
+export type AllowedComponentBuilders = Exclude<
+  MessageActionRowComponentBuilder,
+  OverflowMenuBuilder
+>;
 
 type InteractionFromBuilder<
   Builder extends AllowedComponentBuilders,
