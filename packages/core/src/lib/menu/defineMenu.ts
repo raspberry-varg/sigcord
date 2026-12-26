@@ -1,25 +1,30 @@
-import type { Message, RepliableInteraction } from 'discord.js';
-import type { IntrinsicViewProps } from '../views/viewFlavors.js';
+import { type Message, MessageFlags, type RepliableInteraction } from 'discord.js';
+
 import { type DefinedView, View } from '../views/view.js';
-import type { PropsBase } from '../views/viewDefinitionBase.js';
-import type { ArrayUnionToIntersection } from '../../util/TypesUtil.js';
-import type { MenuInstanceActions } from './instance/menuInstanceActions.js';
+
 import { instantiateMenu } from './instance/instantiateMenu.js';
+
+import type { ArrayUnionToIntersection } from '../../util/types.js';
+import type { PropsBase } from '../views/viewDefinitionBase.js';
+import type { MenuInstanceActions } from './instance/menuInstanceActions.js';
 
 type ViewDefinitions = DefinedView<any>[];
 
-export interface IntrinsicMenuProps extends IntrinsicViewProps {
+/**
+ * @deprecated Please move to Cords instead.
+ */
+export interface IntrinsicMenuProps {
+  /**
+   * @deprecated Use {@link flags} instead
+   */
+  ephemeral?: boolean | false;
+  flags?: MessageFlags;
+
   /**
    * When a message component is handled, call {@link render()}.
    * @default true
    */
   renderAfterHandledInteraction: boolean | true;
-  /**
-   * Make this menu render its views as a private message.
-   * @default false
-   * @deprecated Use {@link flags} instead
-   */
-  ephemeral: boolean | false;
   /**
    * Existing message to listen for components from.
    */
@@ -31,6 +36,10 @@ export interface IntrinsicMenuProps extends IntrinsicViewProps {
 }
 
 /**
+ * @deprecated Multi-view single menus will be removed in a future release. Please begin migrating
+ * to {@link CordComposer} instead. {@link useNavigation} provides navigation functionality with
+ * type safety for initializing views.
+ *
  * Define an interactive menu.
  * @param definition All required interactive menu properties.
  * @param definition.id The unique ID of this menu. Used in component `customId`s.
@@ -56,38 +65,30 @@ export function defineMenu<
   const idToClass = new Map<string, View>();
   // convert array to map of id to view class
   for (const view of views as Views) {
-    const id = view.id;
-    if (idToClass.has(id)) {
-      throw new InteractiveMenuError(
-        `Id '${id}' already exists in this interactive menu.`,
-      );
+    const viewId = view.id;
+    if (idToClass.has(viewId)) {
+      throw new InteractiveMenuError(`Id '${viewId}' already exists in this interactive menu.`);
     }
-    idToClass.set(id, view);
+    idToClass.set(viewId, view);
   }
   if (!idToClass.has(initialView)) {
-    throw new InteractiveMenuError(
-      `Initial view ID: "${initialView}" is not a registered view.`,
-    );
+    throw new InteractiveMenuError(`Initial view ID: "${initialView}" is not a registered view.`);
   }
 
   // factory callback
   return (interaction: RepliableInteraction, props: Props) =>
-    instantiateMenu<typeof initialView>(
-      id,
-      initialView,
-      [...idToClass.values()],
-      interaction,
-      { ...intrinsic, ...props },
-    );
+    instantiateMenu<typeof initialView>(id, initialView, [...idToClass.values()], interaction, {
+      ...intrinsic,
+      ...props,
+    });
 }
 
+/**
+ * @deprecated Please use {@link MenuBuilder} instead.
+ */
 export type MenuFactory<Props extends PropsBase> = (
   interaction: RepliableInteraction,
   props: Props & Partial<IntrinsicMenuProps>,
 ) => MenuInstanceActions;
 
-class InteractiveMenuError extends Error {
-  constructor(message: string) {
-    super(message);
-  }
-}
+class InteractiveMenuError extends Error {}

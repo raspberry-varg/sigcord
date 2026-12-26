@@ -1,8 +1,9 @@
-import { logger } from '../../../util/Logger.js';
-import type { DisposeFn } from '../../render/dispose.js';
-import { getOwner, runWithOwner, setCurrentOwner } from '../../owners/owner.js';
-import type { PatchTarget } from '../../RenderingEngine.js';
 import * as core from '@preact/signals-core';
+
+import { coreLog } from '../../../internal/coreLog.js';
+import { getOwner, runWithOwner } from '../../owners/owner.js';
+
+import type { DisposeFn } from '../../render/dispose.js';
 
 const WRITABLE_STAMP = Symbol('writable');
 const GETTER_STAMP = Symbol('getter');
@@ -26,9 +27,7 @@ export type MaybeSignal<T> = T | Signal<T>;
 export function isSignal<T>(value?: T | Signalish<T>): value is Signal<T> {
   return typeof value === 'function';
 }
-export function isStampedSignal<T>(
-  value?: T | Signalish<T>,
-): value is Signal<T> {
+export function isStampedSignal<T>(value?: T | Signalish<T>): value is Signal<T> {
   return isSignal(value) && GETTER_STAMP in value;
 }
 
@@ -39,18 +38,14 @@ export type MaybeWritableSignal<T> = T | Signalish<T>;
 /**
  * @deprecated Writable signals will be removed or heavily reduced in v1.3
  */
-export function isWritableSignal<T>(
-  value?: T | Signalish<T>,
-): value is WritableSignal<T> {
+export function isWritableSignal<T>(value?: T | Signalish<T>): value is WritableSignal<T> {
   return HasWritableSignalStamp(value);
 }
 
 /**
  * @deprecated Writable signals will be removed or heavily reduced in v1.3
  */
-export function HasWritableSignalStamp<T>(
-  value?: T,
-): value is T & { [WRITABLE_STAMP]: true } {
+export function HasWritableSignalStamp<T>(value?: T): value is T & { [WRITABLE_STAMP]: true } {
   return value != null && typeof value === 'object' && WRITABLE_STAMP in value;
 }
 
@@ -62,7 +57,6 @@ export interface Signal<T> {
  * @deprecated Writable signals will be removed or heavily reduced in v1.3
  */
 export interface WritableSignal<T> extends core.Signal<T> {
-  readonly _patchContext: PatchTarget;
   get: Getter<T>;
   set: Setter<T>;
   update: Updater<T>;
@@ -86,35 +80,19 @@ export interface Setter<T> {
 
 export type Updater<T> = (updater: UpdateFn<T>) => void;
 
-export type SignalTuple<T> = [
-  getter: Getter<T>,
-  setter: Setter<T>,
-  WritableSignal<T>,
-];
+export type SignalTuple<T> = [getter: Getter<T>, setter: Setter<T>, WritableSignal<T>];
 
-export function createSignal<T>(
-  initialVal: T,
-  patchContext: PatchTarget,
-): WritableSignal<T>;
-export function createSignal<T>(
-  initialVal: T | undefined,
-  patchContext: PatchTarget,
-): WritableSignal<T | undefined>;
-export function createSignal<T>(
-  initialVal: T | undefined,
-  patchContext: PatchTarget,
-): WritableSignal<T | undefined> {
+export function createSignal<T>(initialVal: T): WritableSignal<T>;
+export function createSignal<T>(initialVal: T | undefined): WritableSignal<T | undefined>;
+export function createSignal<T>(initialVal: T | undefined): WritableSignal<T | undefined> {
   const s = core.signal(initialVal);
   const w = s as WritableSignalInternal<T | undefined>;
   (w as any)[WRITABLE_STAMP] = true;
-  (w as any)._patchContext = patchContext;
 
   w.get = () => s.value;
   (w.get as any)[FROM_SIGNAL] = s;
   (w.get as any)[GETTER_STAMP] = true;
-  w.set = (v) =>
-    (s.value =
-      typeof v === 'function' ? (v as UpdateFn<T | undefined>)(w.peek()) : v);
+  w.set = (v) => (s.value = typeof v === 'function' ? (v as UpdateFn<T | undefined>)(w.peek()) : v);
   (w.set as any)[FROM_SIGNAL] = s;
   (w.set as any)[SETTER_STAMP] = s;
   w.update = (updater) => {
@@ -138,16 +116,7 @@ export function createUntracked<T>(signal: () => T): T {
 
 export function createComputed<T>(derived: () => T): Getter<T> {
   const capturedOwner = getOwner();
-  const computed = core.computed(() => {
-    const prevOwner = setCurrentOwner(capturedOwner);
-    let value;
-    try {
-      value = derived();
-    } finally {
-      setCurrentOwner(prevOwner);
-    }
-    return value;
-  });
+  const computed = core.computed(() => runWithOwner(capturedOwner, derived));
   return Object.assign(() => computed.value, { [GETTER_STAMP]: true });
 }
 
@@ -161,14 +130,14 @@ let id = 1;
 
 export function createEffect(action: EffectFn): DisposeFn {
   const capturedId = id++;
-  logger.verbose(
-    `creating a new effect. action=${action}, effectId=${capturedId}`,
+  coreLog.verbose(
+    `creating a new effect{id=${capturedId},action=${action.toString().slice(0, 100)}`,
   );
   const capturedOwner = getOwner();
   return core.effect(() => {
     const dispose = runWithOwner(capturedOwner, action);
     return () => {
-      logger.debug(`disposing effectId=${capturedId}`);
+      coreLog.debug(`disposing effect{id=${capturedId}}`);
       dispose?.();
     };
   });

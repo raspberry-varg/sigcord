@@ -1,9 +1,4 @@
-import {
-  isSignal,
-  isWritableSignal,
-  type Signal,
-  type WritableSignal,
-} from './signals.js';
+import { type Signal, type WritableSignal, isSignal, isWritableSignal } from './signals.js';
 
 /**
  * Resolves a possible signal to its held value.

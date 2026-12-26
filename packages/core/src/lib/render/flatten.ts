@@ -1,60 +1,104 @@
-import type { ViewComponent } from '../views/viewFlavors.js';
-import { ViewElementNode } from '../dom/viewElementNode.js';
-import type { ReadonlyRecursive } from '../recursive.js';
-import { ViewNode } from '../dom/viewNode.js';
-import { setCurrentOwner, type Owner } from '../owners/owner.js';
-import { ViewContentNode } from '../dom/viewContentNode.js';
-import { ViewComputedElementNode } from '../dom/viewComputedElementNode.js';
-import type { ViewNodeKindBase } from '../dom/viewNodeKind.js';
-import { ViewManualComputedElementNode } from '../dom/viewManualComputedElementNode.js';
+// oxlint-disable no-underscore-dangle
 
-type ExcludeEmptyTypes<T> = NonNullable<Exclude<T, boolean>>;
+import { runWithOwner } from '../owners/owner.js';
+import { executeDeferredNode } from '../vdom/deferred.js';
+import { isVDOMNode, NodeType } from '../vdom/index.js';
 
-export function flatten<T extends ViewNodeKindBase>(
-  root: ViewNode<T> | ReadonlyArray<ViewNode<T>>,
-  owner: Owner | null | undefined,
-): Array<ExcludeEmptyTypes<T>> {
-  const flattened: Array<ExcludeEmptyTypes<T>> = [];
-  const stack: ReadonlyRecursive<ViewComponent | ViewNode<ViewComponent>>[] =
-    Array.isArray(root) ? [...root] : [root];
-  const prevOwner = setCurrentOwner(owner ?? null);
-  try {
-    while (stack.length) {
-      const item = stack.pop();
-      if (item == null || (item as any) === false) {
-        continue;
+import { formatTextIntrinsic, isTextIntrinsic } from './formatTextIntrinsic.js';
+import { mergeStrings } from './mergeStrings.js';
+import { mountIntrinsic } from './mountIntrinsic.js';
+import { updateIntrinsicChildren } from './updateIntrinsicChildren.js';
+
+export function flatten(node: unknown, debugStack?: string): unknown {
+  if (Array.isArray(node)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < node.length; i++) {
+      const next = flatten(node[i], debugStack);
+      if (next != null && typeof next !== 'boolean') {
+        mergeStrings(out, next);
       }
-      if (Array.isArray(item)) {
-        stack.push(...item);
-        continue;
-      }
-      if (item instanceof ViewContentNode) {
-        const content = item.getContent();
-        stack.push(content);
-        continue;
-      }
-      if (item instanceof ViewManualComputedElementNode) {
-        const content = item.getFlattened();
-        stack.push(content);
-        continue;
-      }
-      if (item instanceof ViewComputedElementNode) {
-        const content = item.computer(flatten(item.children, owner));
-        stack.push(content);
-        continue;
-      }
-      if (item instanceof ViewElementNode) {
-        stack.push(item.children);
-        continue;
-      }
-      if (item instanceof ViewNode) {
-        // How did we get here?
-        throw new Error(`Unhandled ViewNode: ${item}`);
-      }
-      flattened.push(item as (typeof flattened)[number]);
     }
-  } finally {
-    setCurrentOwner(prevOwner);
+    return out;
   }
-  return flattened.toReversed();
+
+  if (node == null || typeof node === 'boolean') {
+    return null;
+  }
+
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+
+  if (typeof node === 'function') {
+    return flatten(node(), debugStack);
+  }
+
+  if (typeof (node as { toJSON?: unknown }).toJSON === 'function') {
+    // Support Discord.js builders.
+    return (node as { toJSON: () => unknown }).toJSON();
+  }
+
+  if (isVDOMNode(node)) {
+    switch (node.$$typeof) {
+      case NodeType.Boundary: {
+        return runWithOwner(node.boundaryOwner, () => {
+          const nextDebugStack = debugStack ? `${debugStack} > {BoundaryOwner}` : undefined;
+          return flatten(node.children, nextDebugStack);
+        });
+      }
+      case NodeType.Deferred: {
+        if (!node._resolvedContent) {
+          node._resolvedContent = executeDeferredNode(node);
+        }
+        const nextDebugStack = debugStack
+          ? `${debugStack} > <${node.componentFn.name || 'Anonymous'}>`
+          : undefined;
+
+        if (node._owner) {
+          return runWithOwner(node._owner, () => flatten(node._resolvedContent, nextDebugStack));
+        } else {
+          return flatten(node._resolvedContent, nextDebugStack);
+        }
+      }
+      case NodeType.Intrinsic: {
+        const nextDebugStack = debugStack ? `${debugStack} > <${node.type}>` : undefined;
+        if (isTextIntrinsic(node.type)) {
+          if (!node._cached) {
+            node._cached = formatTextIntrinsic(node.type, node.props);
+          }
+          return flatten(node._cached, nextDebugStack);
+        }
+
+        const resolve = (values: unknown) => flatten(values, nextDebugStack);
+
+        let resolvedChildren: unknown[] = [];
+        if (node.props.children) {
+          const res = resolve(node.props.children);
+          resolvedChildren = Array.isArray(res) ? res : [res];
+        }
+
+        if (!node._cached) {
+          node._cached = mountIntrinsic(node.type, node.props);
+        }
+
+        return updateIntrinsicChildren(
+          node.type,
+          node.props,
+          node._cached,
+          resolvedChildren,
+          resolve,
+        );
+      }
+    }
+  }
+
+  if (typeof node === 'object' && node.constructor !== Object) {
+    throw new Error(
+      `[Framework Error] VDOM Leak Detected!\n\n` +
+        `Trace: ${debugStack || 'Unknown (Prod Mode)'}\n\n` +
+        `A class instance (${node.constructor.name}) tried to leak into the Discord payload. ` +
+        `This usually means an un-migrated legacy component returned a ViewNode.`,
+    );
+  }
+  return node;
 }

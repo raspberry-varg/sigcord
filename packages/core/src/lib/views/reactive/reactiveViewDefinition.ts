@@ -1,16 +1,17 @@
-import type { IntrinsicMenuProps } from '../../menu/defineMenu.js';
 import { IS_V2 } from '../viewFlavors.js';
+
 import { REACTIVE_VIEW_SYMBOL } from './reactiveViewSymbol.js';
+
+import type { IntrinsicMenuProps } from '../../menu/defineMenu.js';
+import type { View } from '../view.js';
 import type { PropsBase } from '../viewDefinitionBase.js';
 import type {
   ReactiveViewFactory,
   ReactiveViewFactoryV1,
   ReactiveViewFactoryV2,
 } from './reactiveViewFactory.js';
-import type { View } from '../view.js';
 
-export type ReactiveViewBody<Props extends PropsBase = PropsBase> =
-  ReactiveViewDefinition<Props>;
+export type ReactiveViewBody<Props extends PropsBase = PropsBase> = ReactiveViewDefinition<Props>;
 
 export type ReactiveViewDefinition<Props extends PropsBase = PropsBase> =
   | ReactiveViewDefinitionV1<Props>
@@ -23,13 +24,15 @@ interface ReactiveViewDefinitionBase<Props extends PropsBase> {
   [REACTIVE_VIEW_SYMBOL]: true;
 }
 
-export interface ReactiveViewDefinitionV1<Props extends PropsBase>
-  extends ReactiveViewDefinitionBase<Props> {
+export interface ReactiveViewDefinitionV1<
+  Props extends PropsBase,
+> extends ReactiveViewDefinitionBase<Props> {
   factory: ReactiveViewFactoryV1<Props>;
 }
 
-export interface ReactiveViewDefinitionV2<Props extends PropsBase>
-  extends ReactiveViewDefinitionBase<Props> {
+export interface ReactiveViewDefinitionV2<
+  Props extends PropsBase,
+> extends ReactiveViewDefinitionBase<Props> {
   [IS_V2]: true;
   factory: ReactiveViewFactoryV2<Props>;
 }

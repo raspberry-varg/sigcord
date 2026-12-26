@@ -1,239 +1,45 @@
 /**
- * This module contains built-ins that can be used in a reactive view, removing
- * the need to drill a `$` synapse prop to reactive components or nested
- * reactive views.
+ * This module is a collection of legacy ambient functions that are used in reactive views. Most have
+ * shims to support the upcoming rendering engine overhaul using "Cord" instances over the monolithic
+ * menu instance class.
  */
+import { type CollectedMessageInteraction, type RepliableInteraction } from 'discord.js';
 
-import { Synapse } from '../menu/instance/synapse.js';
-import { PatchTarget } from '../RenderingEngine.js';
-import { assert } from '../../util/Assertions.js';
-import type { EffectFn } from '../reactivity/core/signals.js';
-import type { DisposeFn } from '../render/dispose.js';
-import { getOwner, getOwnerOrThrow, setCurrentOwner } from '../owners/owner.js';
-import type { MaybePromise } from '../../util/TypesUtil.js';
-import type { MenuContext } from '../menu/instance/menuContext.js';
-import { STATIC_RENDER_SYNAPSE } from '../render/staticRenderSynapse.js';
+import { ComponentsV1ImperativeAPIContext } from '../../core/contexts/componentsV1ImperativeAPIContext.js';
+import { useCordInternal } from '../../framework/cordContext.js';
 import {
-  type CollectedMessageInteraction,
-  type RepliableInteraction,
-  type MessageComponentInteraction,
-} from 'discord.js';
+  createUniqueComponentId,
+  markDirty,
+  useMenuInfo,
+  useNavigation,
+} from '../../framework/hooks/index.js';
+import { usePatchTarget } from '../../framework/hooks/usePatchTarget.js';
+import { PatchTarget } from '../../framework/patchTarget.js';
+import { coreLog } from '../../internal/coreLog.js';
+import { useContext } from '../contexts/useContext.js';
+import { Synapse } from '../menu/instance/synapse.js';
 
-export const SYNAPSE_CONTEXT_ID = Symbol('Synapse');
-
-export function getCurrentSynapse(): Synapse {
-  const owner = getOwner();
-  if (!owner?.context[SYNAPSE_CONTEXT_ID]) {
-    throw new Error(
-      'Attempted to use a hook outside of a reactive context. Was this called ' +
-        'outside of a reactive view?\n\nClassic menu views should use the ' +
-        'Synapse parameter directly ($).\n\n' +
-        'Did you await within the body of a component function?',
-    );
-  }
-  return owner.context[SYNAPSE_CONTEXT_ID] as Synapse;
-}
-
-/**
- * Get info and state about the current menu.
- */
-export function useMenuInfo(): Readonly<MenuContext> {
-  return getCurrentSynapse().getMenuInfo();
-}
+import { getCurrentSynapse } from './currentSynapse.js';
 
 // Signal effects
 
 /**
- * Create an effect that runs when signals referenced in the effect function
- * change.
- *
- * @param fn The effect to run.
- * @param patchTarget {@link PatchTarget} bit mask to queue for rendering.
- *   Useful when mutating content objects like component or embed builders to
- *   have the change reflected to the user.
+ * @deprecated Please use {@link usePatchTarget}.
  */
-export const effect: Synapse['createEffect'] = (fn, patchTarget) =>
-  getCurrentSynapse().createEffect(fn, patchTarget);
-
-/**
- * Create an effect that runs when signals referenced in the effect function
- * change. This effect will automatically request an update to the user's UI
- * based on the current rendering context.
- *
- * Useful for mutating state of content objects like component or embed builders
- * and having the change reflected to the user.
- *
- * Note: This is not required if you use a {@link computed} embed or component.
- *
- * @example
- * ```ts
- * function CountingButton() {
- *   const [clicks, setClicks] = signal(0);
- *    const button = new ButtonBuilder().setStyle(ButtonStyle.Primary);
- *    patchEffect(() => {
- *      // effect runs each time setClicks mutates the value
- *      button.setLabel(`You have clicked me ${clicks()} times.`);
- *    });
- *    // register component handler; the `button` variable is returned directly
- *    return component({
- *      component: button,
- *      handler: () => setClicks((prev) => prev + 1),
- *    });
- * }
- *
- * // components V2: anywhere within the top-level view call
- * const viewV2 = defineViewV2('my-view', () => {
- *   return [
- *     new ActionRowBuilder<ButtonBuilder>().setComponents(
- *       CountingButton(),
- *     ),
- *   ];
- * });
- *
- * // components V1: within the function passed to ReactiveViewPayloadV1#components.
- * const viewV1 = defineView('my-view', () => {
- *   return {
- *     components: () => [
- *       new ActionRowBuilder<ButtonBuilder>().setComponents(
- *         CountingButton(),
- *       ),
- *     ];
- *   };
- * });
- * ```
- *
- * @param effectFn Effect function that mutates content in the current
- *   {@link PatchTarget} context.
- */
-export function patchEffect(effectFn: EffectFn): DisposeFn {
-  const target = getCurrentPatchTarget();
-  const isValidTarget = target !== PatchTarget.None;
-  assert(
-    target != null &&
-      (isValidTarget || getCurrentSynapse() === STATIC_RENDER_SYNAPSE),
-    'patchEffect() was called outside of the embed or component render ' +
-      'lifecycle. If effects that mutate content in the embed or component ' +
-      'must be set up in the body of the view, use patch() with the ' +
-      'appropriate PatchTarget bit mask instead.',
-  );
-  return effect(effectFn, target);
-}
-
 export function getCurrentPatchTarget(): PatchTarget | undefined {
-  return getOwnerOrThrow().patchTarget;
-}
-
-// Asynchronous escape-hatches. Pretty much unnecessary with AsyncLocalStore.
-
-/**
- * Resumes a reactive hook context to the value before an `await` expression.
- */
-type ResumeCtxFn = () => void;
-
-/**
- * __Here be dragons__ _(see {@link asyncBoundary})_.
- *
- * Suspend the current reactive hook context. Returns a function to resume the
- * context.
- *
- * @returns Function to resume the current reactive hook context, allowing hooks
- *   to continue to be used after an `await`.
- */
-export function suspend(): ResumeCtxFn {
-  const capturedOwner = getOwner();
-  assert(
-    capturedOwner,
-    'Attempted to suspend the current reactive context, but none was found. ' +
-      'Did you forget to use the returned resume() function from a previous ' +
-      'call to suspend()? If in an async boundary, nested awaits must also ' +
-      'be pulled into their own async boundary.',
-  );
-  return function resumeSuspendedContext() {
-    setCurrentOwner(capturedOwner);
-  };
+  return usePatchTarget();
 }
 
 /**
- * @deprecated
- * Please use synchronous alternatives to handle typically-async tasks.
- * *   {@link deferUpdate} Asynchronously calls `deferUpdate` if necessary. When
- *     it comes time to update the menu, the interaction patcher waits until the
- *     tracked `deferUpdate` is resolved.
- * *   {@link resource} Signal with asynchronous fetching of data. All automatic
- *     updates (and manual {@link update} calls) are queued into a single
- *     microtask.
- *
- * @summary
- * Perform an asynchronous action within a component handler. The reactive hook
- * context will be automatically suspended and resumed when {@link fnOrPromise}
- * resolves.
- *
- * @example
- * ```ts
- * function onClick(buttonInteraction) {
- *   const user = await asyncBoundary(() => fetchUserFromDb());
- *   // reactive hook context restored, allowing hooks to safely resume their work
- *   goTo(UserInfoView, {user});
- * }
- * ```
- *
- * @returns Promise which resets the current reactive context when the provided
- *    action's promise resolves.
+ * @deprecated In handlers, please use {@link import('@sigcord/core').useRepliable}.
  */
-export async function asyncBoundary<T>(
-  fnOrPromise: MaybePromise<T> | (() => MaybePromise<T>),
-): Promise<T> {
-  const resume = suspend();
-  let result;
-  try {
-    result = await (typeof fnOrPromise === 'function'
-      ? (fnOrPromise as CallableFunction)()
-      : fnOrPromise);
-  } finally {
-    resume();
-  }
-  return result;
-}
-
-/**
- * Defer an update if the provided interaction is a
- * {@link MessageComponentInteraction}. If no interaction is provided, it will
- * attempt to defer update of the latest interaction collected.
- *
- * If update deferral is possible, no scheduled updates to the interaction will
- * occur until the deferral is complete.
- *
- * Has no effect if already deferring with another call to this function.
- *
- * @example
- * ```ts
- * component({
- *   id: 'foo',
- *   handler: () => {
- *     // Implicitly defers this interaction as it was the last collected.
- *     deferUpdate();
- *   }
- * });
- *
- * component({
- *   id: 'foo',
- *   handler: (interaction) => {
- *     deferUpdate(interaction);
- *   }
- * });
- * ```
- *
- * @param interaction
- */
-export function deferUpdate(interaction?: RepliableInteraction): void {
-  getCurrentSynapse().deferUpdate(interaction);
-}
-
-export function injectLastCollectedInteraction():
-  CollectedMessageInteraction | undefined {
+export function injectLastCollectedInteraction(): CollectedMessageInteraction | undefined {
   return useMenuInfo().lastCollectedInteraction;
 }
 
+/**
+ * @deprecated In handlers, please use {@link import('@sigcord/core').useRepliable}.
+ */
 export function injectCurrentInteraction(): RepliableInteraction {
   return useMenuInfo().interaction;
 }
@@ -241,132 +47,191 @@ export function injectCurrentInteraction(): RepliableInteraction {
 // Component
 
 /**
- * Configures an interactive message component.
- *
- * - Passed component id is auto-formatted to `menuId:viewId:componentId`.
- *   - `viewId:viewId:componentId` if standalone.
- * - Calls the passed component builder's `setCustomId` with the provided id.
- * - Binds a given handler to a component via its id.
- * @returns The provided component builder.
+ * @deprecated Please use {@link createUniqueComponentId}.
  */
-export const component: Synapse['component'] = (definition) =>
-  getCurrentSynapse().component(definition);
-
-export const getNextUniqueComponentId: Synapse['getNextUniqueComponentId'] =
-  () => getCurrentSynapse().getNextUniqueComponentId();
+export const getNextUniqueComponentId: Synapse['getNextUniqueComponentId'] = () =>
+  createUniqueComponentId();
 
 // Navigation
 
 /**
+ * @deprecated Please use {@link useNavigation().push()}.
+ *
  * Instantiate and navigate to a different view.
  *
  * - Can navigate back out of the view using {@link goBack}
  */
-export const goTo: Synapse['goTo'] = (view, props) =>
+export const goTo: Synapse['goTo'] = (view, props) => {
+  const cord = useCordInternal();
+  if (cord) {
+    coreLog.warn('goTo is deprecated in Cord. Please use useNavigation().push()');
+    const nav = useNavigation();
+    nav.push(() => (view as any)(props));
+    return;
+  }
   getCurrentSynapse().goTo(view, props);
+};
 
 /**
+ * @deprecated Please use {@link useNavigation().pop()}.
+ *
  * Navigate back to the calling view.
  *
  * @throws If not navigated to using {@link goTo}
  */
-export const goBack: Synapse['goBack'] = () => getCurrentSynapse().goBack();
+export const goBack: Synapse['goBack'] = () => {
+  const cord = useCordInternal();
+  if (cord) {
+    coreLog.warn('goBack is deprecated in Cord. Please use useNavigation().pop()');
+    const nav = useNavigation();
+    nav.pop();
+    return;
+  }
+  getCurrentSynapse().goBack();
+};
 
 /**
+ * @deprecated Please use {@link useNavigation().canGoBack()}.
+ *
  * Returns true if this view was navigated to using {@link goTo}. Safely allows
  * the use of {@link goBack} since the previous menu is on the navigation stack.
  */
-export const canNavigateBack: Synapse['canGoBack'] = () =>
-  getCurrentSynapse().canGoBack();
+export const canNavigateBack: Synapse['canGoBack'] = () => {
+  const cord = useCordInternal();
+  if (cord) {
+    coreLog.warn('canNavigateBack is deprecated in Cord. Please use useNavigation().canGoBack()');
+    const nav = useNavigation();
+    return nav.canGoBack();
+  }
+  return getCurrentSynapse().canGoBack();
+};
 
 /**
  * Perform an action when this reactive view is navigated away from.
  *
  * @param action Action to perform when this view suspends.
  */
-export const onSuspend: Synapse['onSuspend'] = (action) =>
-  getCurrentSynapse().onSuspend(action);
+export const onSuspend: Synapse['onSuspend'] = (action) => getCurrentSynapse().onSuspend(action);
 
 /**
  * Perform an action when this reactive view is navigated back to.
  *
  * @param action Action to perform when this menu is navigated back to.
  */
-export const onResume: Synapse['onResume'] = (action) =>
-  getCurrentSynapse().onResume(action);
-
-/**
- * Check if the current reactive view is suspended.
- *
- * @description
- * Views are marked as suspended when they are navigated away from with
- * {@link goTo()}.
- */
-export function isSuspended(): boolean {
-  return getOwnerOrThrow().suspended;
-}
+export const onResume: Synapse['onResume'] = (action) => getCurrentSynapse().onResume(action);
 
 // Modals
 
-export const showModal: Synapse['showModal'] = (interaction, modalOrOptions) =>
-  getCurrentSynapse().showModal(
-    interaction,
-    modalOrOptions as Parameters<Synapse['showModal']>[1],
-  );
+/**
+ * @deprecated Use {@link awaitModal}
+ * @param interaction
+ * @param options
+ */
+export const awaitModalSubmit: Synapse['awaitModalSubmit'] = (interaction, options) =>
+  getCurrentSynapse().awaitModalSubmit(interaction, options);
 
-export const awaitModalSubmit: Synapse['awaitModalSubmit'] = (
-  interaction,
-  options,
-) => getCurrentSynapse().awaitModalSubmit(interaction, options);
-
-export const onModalSubmit: Synapse['onModalSubmit'] = (
-  interaction,
-  options,
-  callback,
-) => getCurrentSynapse().onModalSubmit(interaction, options, callback);
+/**
+ * @deprecated Use {@link awaitModal}
+ * @param interaction
+ * @param options
+ * @param callback
+ */
+export const onModalSubmit: Synapse['onModalSubmit'] = (interaction, options, callback) =>
+  getCurrentSynapse().onModalSubmit(interaction, options, callback);
 
 // Embed manipulation
 
-export const queueEmbeds: Synapse['appendEmbeds'] = (...embeds) =>
+/**
+ * @deprecated Please use contexts with signals instead.
+ */
+export const queueEmbeds: Synapse['appendEmbeds'] = (...embeds) => {
+  const cord = useCordInternal();
+  if (cord) {
+    const imperativeAPI = useContext(ComponentsV1ImperativeAPIContext);
+    if (!imperativeAPI) {
+      throw new Error('ComponentsV1ImperativeAPIContext is not available. Did you use mountV1?');
+    }
+    imperativeAPI.queueEmbeds(...embeds);
+    return;
+  }
   getCurrentSynapse().appendEmbeds(...embeds);
+};
 
-export const queueEmbedsAtHead: Synapse['prependEmbeds'] = (...embeds) =>
+/**
+ * @deprecated Please use contexts with signals instead.
+ */
+export const queueEmbedsAtHead: Synapse['prependEmbeds'] = (...embeds) => {
+  const cord = useCordInternal();
+  if (cord) {
+    const imperativeAPI = useContext(ComponentsV1ImperativeAPIContext);
+    if (!imperativeAPI) {
+      throw new Error('ComponentsV1ImperativeAPIContext is not available. Did you use mountV1?');
+    }
+    imperativeAPI.prependEmbeds(...embeds);
+    return;
+  }
   getCurrentSynapse().prependEmbeds(...embeds);
+};
 
-export const queueComponents: Synapse['appendComponents'] = (...components) =>
+/**
+ * @deprecated Please use contexts with signals instead.
+ */
+export const queueComponents: Synapse['appendComponents'] = (...components) => {
+  const cord = useCordInternal();
+  if (cord) {
+    const imperativeAPI = useContext(ComponentsV1ImperativeAPIContext);
+    if (!imperativeAPI) {
+      throw new Error('ComponentsV1ImperativeAPIContext is not available. Did you use mountV1?');
+    }
+    imperativeAPI.queueComponents(...components);
+    return;
+  }
   getCurrentSynapse().appendComponents(...components);
+};
 
-export const queueComponentsAtHead: Synapse['prependComponents'] = (
-  ...components
-) => getCurrentSynapse().prependComponents(...components);
+/**
+ * @deprecated Please use contexts with signals instead.
+ */
+export const queueComponentsAtHead: Synapse['prependComponents'] = (...components) => {
+  const cord = useCordInternal();
+  if (cord) {
+    const imperativeAPI = useContext(ComponentsV1ImperativeAPIContext);
+    if (!imperativeAPI) {
+      throw new Error('ComponentsV1ImperativeAPIContext is not available. Did you use mountV1?');
+    }
+    imperativeAPI.prependComponents(...components);
+    return;
+  }
+  getCurrentSynapse().prependComponents(...components);
+};
 
 // Menu manipulation
 
+/**
+ * @deprecated Will be removed when legacy view definitions go away.
+ */
 export const setIdleMs: Synapse['setIdleMs'] = (idleMilliseconds) =>
   getCurrentSynapse().setIdleMs(idleMilliseconds);
 
+/**
+ * @deprecated Will be removed when legacy view definitions go away.
+ */
 export const setIdleSec: Synapse['setIdleSec'] = (idleSeconds) =>
   getCurrentSynapse().setIdleSec(idleSeconds);
-
-export const closeMenu: Synapse['close'] = () => getCurrentSynapse().close();
-
-export const stopMenu: Synapse['stop'] = (reason) =>
-  getCurrentSynapse().stop(reason);
 
 // Rendering
 
 /**
+ * @deprecated Use {@link markDirty} instead.
+ *
  * Manually queue patches for specific message parts.
  */
-export const patch: Synapse['addPatchTargets'] = (...targets) =>
-  getCurrentSynapse().addPatchTargets(...targets);
-
-/**
- * Manually schedule an update to the current view in a microtask.
- *
- * Note: Updates are automatically scheduled after initial render and after interaction
- * handlers resolve.
- */
-export const update: Synapse['scheduleUpdate'] = () => {
-  return getCurrentSynapse().scheduleUpdate();
+export const patch: Synapse['addPatchTargets'] = (...targets) => {
+  let target = 0;
+  for (let i = 0; i < targets.length; i++) {
+    target |= targets[i];
+  }
+  if (target !== 0) {
+    markDirty(target);
+  }
 };

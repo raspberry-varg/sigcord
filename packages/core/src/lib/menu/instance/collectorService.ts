@@ -5,22 +5,16 @@ import {
   type Message,
   type MessageComponentInteraction,
 } from 'discord.js';
-import type { Listener } from '../../../util/Listener.js';
-import { logger } from '../../../util/Logger.js';
+
+import { coreLog } from '../../../internal/coreLog.js';
+import { discordMessageComponentListenerEndIsTimeout } from '../../../util/discord/messageComponentListener.js';
+
+import type { SingleEvent } from '../../../util/singleEvent.js';
 import type { MessageComponentCallback } from '../../views/viewFlavors.js';
-import {
-  endReasonIsTimeout,
-  type TimeoutEndReason,
-} from '../../../util/CollectorUtil.js';
 
 type ComponentId = string;
-export type ComponentCallbackMap = Map<
-  ComponentId,
-  MessageComponentCallback<any>
->;
-type OnCollectCallback = (
-  collected: CollectedMessageInteraction,
-) => void | Promise<void>;
+export type ComponentCallbackMap = Map<ComponentId, MessageComponentCallback<any>>;
+type OnCollectCallback = (collected: CollectedMessageInteraction) => void | Promise<void>;
 
 interface CollectorOptions {
   onTimeout: () => void;
@@ -31,9 +25,9 @@ interface CollectorOptions {
 }
 
 interface Listeners {
-  onEnd: Listener<TimeoutEndReason | (string & {}) | null>;
-  onStop: Listener<string | null>;
-  onTimeout: Listener<TimeoutEndReason>;
+  onEnd: SingleEvent<string | null>;
+  onStop: SingleEvent<string | null>;
+  onTimeout: SingleEvent<void>;
 }
 
 export class CollectorService {
@@ -57,14 +51,14 @@ export class CollectorService {
     componentId: string,
     callback: MessageComponentCallback<T>,
   ): void {
-    logger.info('CollectorService: Subscribed to component', {
+    coreLog.info('CollectorService: Subscribed to component', {
       id: componentId,
     });
     this.componentCallbacks.set(componentId, callback);
   }
 
   unsubscribeTo(componentId: string): void {
-    logger.info('CollectorService: Unsubscribed from component', {
+    coreLog.info('CollectorService: Unsubscribed from component', {
       id: componentId,
     });
     this.componentCallbacks.delete(componentId);
@@ -97,23 +91,15 @@ export class CollectorService {
     return !!this.collector;
   }
 
-  init({
-    message,
-    idle,
-    filter,
-    onTimeout,
-    onCollect,
-  }: CollectorOptions): void {
-    const collector = (this.collector = message.createMessageComponentCollector(
-      {
-        filter,
-        idle,
-      },
-    ));
+  init({ message, idle, filter, onTimeout, onCollect }: CollectorOptions): void {
+    const collector = (this.collector = message.createMessageComponentCollector({
+      filter,
+      idle,
+    }));
 
     collector.on('collect', async (collected) => {
       this.lastCollected = collected;
-      logger.info('CollectorService: Collected a new interaction.', {
+      coreLog.info('CollectorService: Collected a new interaction.', {
         id: collected.customId,
         type: ComponentType[collected.componentType],
       });
@@ -125,16 +111,14 @@ export class CollectorService {
         return;
       }
       const endReason = collector.endReason;
-      if (endReasonIsTimeout(endReason)) {
+      if (discordMessageComponentListenerEndIsTimeout(endReason)) {
         onTimeout();
-        this.listeners.onTimeout?.fire(endReason);
+        this.listeners.onTimeout?.fire();
       } else {
         this.listeners.onStop?.fire(endReason);
       }
       this.listeners.onEnd?.fire(endReason);
-      logger.info(
-        `Component listener successfully stopped due to reason: ` + endReason,
-      );
+      coreLog.info(`Component listener successfully stopped due to reason: ` + endReason);
     });
   }
 }

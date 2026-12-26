@@ -1,17 +1,35 @@
+export { configure, getConfig } from './config.js';
+export { routeInteraction } from './framework/router.js';
+export { CordComposer, composeCord } from './framework/cordComposer.js';
+export * from './framework/hooks/index.js';
+export * from './framework/interactionMiddleware.js';
+export * from './framework/createSigcordMiddleware.js';
+export * from './core/primitives/index.js';
+
+export * from './lib/vdom/index.js';
+
+export { createContext } from './core/contexts/createContext.js';
+
+export { OwnerTraceContext, OwnerTraceType } from './core/contexts/ownerTraceContext.js';
+
+export { patchEffect } from './framework/hooks/legacy/patchEffect.js';
+
+export { CordAPI as Cord } from './framework/cord.js';
+
+export { createInternalLogger, InternalLogger } from './internal/internalLogger.js';
+
 export { IntrinsicMenuProps, defineMenu } from './lib/menu/defineMenu.js';
 export * from './lib/views/viewFlavors.js';
 export { View } from './lib/views/view.js';
 export {
   ClassViewProps as ViewProps,
   ClassViewProps as Props,
-} from './lib/FunctionalMenuView.js';
+} from './lib/views/classic/functionalClassViewDefinition.js';
 export { ViewRender } from './lib/views/classic/classViewRender.js';
 export { Synapse, SynapseContext } from './lib/menu/instance/synapse.js';
-export * from './lib/SmartComponents.js';
-export * from './lib/PrebuiltEmbeds.js';
-export * from './lib/Renderable.js';
-export { ModalBundle, useValues } from './lib/ModalBundle.js';
-export { PatchTarget } from './lib/RenderingEngine.js';
+export * from './components/legacy/SmartCloseButton.js';
+export * from './lib/menu/instance/legacyPrebuiltEmbeds.js';
+export * from './lib/unmaintainedRenderable.js';
 export {
   MaybeSignal,
   WritableSignal,
@@ -28,13 +46,9 @@ export {
   EffectFn,
 } from './lib/reactivity/core/signals.js';
 export {
-  component,
-  effect,
-  patchEffect,
   goTo,
   goBack,
   canNavigateBack,
-  showModal,
   awaitModalSubmit,
   onModalSubmit,
   queueEmbeds,
@@ -43,30 +57,13 @@ export {
   queueComponentsAtHead,
   setIdleMs,
   setIdleSec,
-  closeMenu,
-  stopMenu,
   patch,
-  useMenuInfo,
-  suspend,
-  asyncBoundary,
-  onSuspend,
-  onResume,
-  isSuspended,
   injectCurrentInteraction,
   injectLastCollectedInteraction,
-  update,
-  deferUpdate,
   getNextUniqueComponentId,
 } from './lib/builtins/builtins.js';
-export {
-  defineView,
-  defineViewV2,
-} from './lib/views/reactive/defineReactiveView.js';
-export {
-  ViewClass,
-  defineClassView,
-} from './lib/views/classic/defineClassicView.js';
-export { SlotOptions, Slot, slot, isSlot } from './lib/Slot.js';
+export { defineView, defineViewV2 } from './lib/views/reactive/defineReactiveView.js';
+export { ViewClass, defineClassView } from './lib/views/classic/defineClassicView.js';
 export { onCleanup } from './lib/hooks/onCleanup.js';
 export { batch } from '@preact/signals-core';
 export { ComponentDefinition } from './lib/components/componentDefinition.js';
@@ -77,9 +74,12 @@ export {
   getOwner,
   getOwnerOrThrow,
   setCurrentOwner,
+  createOwner,
+  useDisposeOwnerFn,
+  disposeOwner,
 } from './lib/owners/owner.js';
 export { Context } from './lib/contexts/context.js';
-export { provideContextValue } from './lib/contexts/provideContext.js';
+export { provideContextValue, setContextValueTo } from './lib/contexts/provideContext.js';
 export { useContext } from './lib/contexts/useContext.js';
 export { DisposeFn } from './lib/render/dispose.js';
 export {
@@ -87,26 +87,20 @@ export {
   AutoComponents,
   configureAutoComponent,
 } from './lib/components/autocomponents.js';
-export { flattenToContentNodes } from './lib/render/flattenToContentNodes.js';
 export { flatten } from './lib/render/flatten.js';
-export { ViewNodeKind, ViewNodeKindBase } from './lib/dom/viewNodeKind.js';
-export { ViewNode } from './lib/dom/viewNode.js';
-export { ViewContentNode } from './lib/dom/viewContentNode.js';
-export { ViewElementNode } from './lib/dom/viewElementNode.js';
-export { ViewManualComputedElementNode } from './lib/dom/viewManualComputedElementNode.js';
-export { DeferredComponent } from './lib/render/deferredComponent.js';
+export { DeferredComponentLegacy } from './lib/render/deferredComponent.js';
 export {
   MessageComponentCallback,
   MessageComponentCallbackFor,
 } from './lib/components/messageComponentCallback.js';
-export {
-  ViewComputedElementNode,
-  elementComputed,
-  NodeContentComputer,
-} from './lib/dom/viewComputedElementNode.js';
-export { getViewNodeContent } from './lib/dom/getViewNodeContent.js';
 export { staticRender } from './lib/render/staticRender.js';
-export { render, renderRoot, renderFragment } from './lib/render/render.js';
-export * from './lib/primitives/index.js';
 export { untracked } from './lib/reactivity/untracked.js';
 export { read } from './lib/reactivity/core/read.js';
+export { isSuspended } from './framework/hooks/index.js';
+export { closeMenu } from './framework/hooks/index.js';
+export { PatchTarget } from './framework/patchTarget.js';
+export { component } from './framework/hooks/index.js';
+export { getCurrentSynapseOrDefault } from './lib/builtins/currentSynapse.js';
+export { stopMenu } from './framework/hooks/index.js';
+export { showModal } from './lib/builtins/showModal.js';
+export { useMenuInfo } from './framework/hooks/index.js';

@@ -1,8 +1,11 @@
 import { describe, expect, expectTypeOf, test } from 'bun:test';
-import type { Context } from './context.js';
+
+import { owner } from '../owners/owner.js';
+
 import { provideContextValue } from './provideContext.js';
 import { useContext } from './useContext.js';
-import { owner } from '../owners/owner.js';
+
+import type { Context } from './context.js';
 
 const numberContext: Context<number | undefined> = {
   id: Symbol('NumberContext'),
@@ -120,9 +123,9 @@ describe('useContext', () => {
     });
 
     test('is not undefined when a default is declared', () => {
-      expectTypeOf(() =>
-        useContext(objectContextWithDefault),
-      ).returns.toEqualTypeOf<{ name: string }>();
+      expectTypeOf(() => useContext(objectContextWithDefault)).returns.toEqualTypeOf<{
+        name: string;
+      }>();
     });
   });
 });

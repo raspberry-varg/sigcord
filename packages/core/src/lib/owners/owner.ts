@@ -1,11 +1,17 @@
-import { logger } from '../../util/Logger.js';
-import { PatchTarget } from '../RenderingEngine.js';
-import type { DisposeFn, ResumeFn, SuspendFn } from '../render/dispose.js';
-import type { ContextNode } from '../contexts/contextNode.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { ImperativeLockContext, ImperativeLockKind } from '../../core/contexts/imperativeLock.js';
+import { coreLog } from '../../internal/coreLog.js';
+import {
+  dropContextValue,
+  provideContextValue,
+  setContextValueTo,
+} from '../contexts/provideContext.js';
+
+import type { ContextNode } from '../contexts/contextNode.js';
+import type { DisposeFn, ResumeFn, SuspendFn } from '../render/dispose.js';
+
 export interface Owner extends Disposable {
-  readonly patchTarget?: PatchTarget;
   readonly context: ContextNode;
   readonly parent: Owner | null;
   readonly childOwners: Set<Owner>;
@@ -35,7 +41,6 @@ export interface Owner extends Disposable {
 }
 
 class OwnerImpl implements Owner {
-  patchTarget?: PatchTarget;
   childOwners: Set<Owner> = new Set<Owner>();
   debugName?: string;
 
@@ -45,19 +50,19 @@ class OwnerImpl implements Owner {
   private componentDisposals = new Map<string, DisposeFn>();
   private onSuspendFns: SuspendFn[] = [];
   private onResumeFns: ResumeFn[] = [];
-  private disposed_ = false;
-  private suspended_ = false;
+  private _disposed = false;
+  private _suspended = false;
 
   constructor(public parent: Owner | null) {
     this.context = this.parent ? Object.create(this.parent.context) : {};
   }
 
   get disposed() {
-    return this.disposed_;
+    return this._disposed;
   }
 
   get suspended() {
-    return this.suspended_;
+    return this._suspended;
   }
 
   registerDisposal(disposal: DisposeFn): void {
@@ -78,21 +83,24 @@ class OwnerImpl implements Owner {
     this.onResumeFns.push(onResume);
   }
 
-  addChild(owner: Owner): void {
-    this.childOwners.add(owner);
+  addChild(child: Owner): void {
+    if (this.disposed) {
+      coreLog.warn('Attempted to add a child to a disposed owner', { debugName: this.debugName });
+      child.dispose();
+      return;
+    }
+    this.childOwners.add(child);
   }
 
-  removeChild(owner: Owner): void {
-    this.childOwners.delete(owner);
+  removeChild(child: Owner): void {
+    this.childOwners.delete(child);
   }
 
   suspend() {
     if (this.disposed || this.suspended) return;
-    this.suspended_ = true;
+    this._suspended = true;
 
-    for (let i = 0; i < this.onSuspendFns.length; i++) {
-      this.onSuspendFns[i]();
-    }
+    this.runCallbacksWithLock(ImperativeLockKind.Suspend, this.onSuspendFns);
 
     for (const child of this.childOwners) {
       child.suspend();
@@ -101,25 +109,39 @@ class OwnerImpl implements Owner {
 
   resume() {
     if (this.disposed || !this.suspended) return;
-    this.suspended_ = false;
+    this._suspended = false;
 
-    for (let i = 0; i < this.onResumeFns.length; i++) {
-      this.onResumeFns[i]();
-    }
-
+    this.runCallbacksWithLock(ImperativeLockKind.Resume, this.onResumeFns);
     for (const child of this.childOwners) {
       child.resume();
     }
   }
 
+  private runCallbacksWithLock(lock: ImperativeLockKind, callbacks: ReadonlyArray<() => void>) {
+    if (!callbacks.length) {
+      return;
+    }
+    try {
+      setContextValueTo(this, ImperativeLockContext, lock);
+      runWithOwner(this, () => {
+        for (let i = 0; i < callbacks.length; i++) {
+          provideContextValue(ImperativeLockContext, lock);
+          callbacks[i]();
+        }
+      });
+    } finally {
+      dropContextValue(ImperativeLockContext);
+    }
+  }
+
   dispose() {
     if (this.disposed) return;
-    this.disposed_ = true;
+    this._disposed = true;
 
-    this.childOwners.forEach((owner) => owner.dispose());
+    this.childOwners.forEach(disposeOwner);
     this.childOwners.clear();
 
-    logger.verbose('DisposingOwner.', {
+    coreLog.verbose('DisposingOwner.', {
       debugName: this.debugName ?? '',
       toDispose: {
         disposalFns: this.disposals,
@@ -127,9 +149,17 @@ class OwnerImpl implements Owner {
       },
     });
 
-    this.disposals.forEach((dispose) => dispose());
+    // Since we're cleaning up, let's just lock it in its entirety.
+    this.context[ImperativeLockContext.id] = ImperativeLockKind.Cleanup;
+    while (this.disposals.length) {
+      const batch = this.disposals;
+      this.disposals = [];
+      for (let i = 0; i < batch.length; i++) {
+        runWithOwner(this, batch[i]);
+      }
+    }
     this.disposals.length = 0;
-    this.componentDisposals.forEach((dispose) => dispose());
+    this.componentDisposals.forEach((dispose) => runWithOwner(this, dispose));
     this.componentDisposals.clear();
 
     if (this.parent) {
@@ -143,20 +173,86 @@ class OwnerImpl implements Owner {
   }
 }
 
+/**
+ * Transparent owner that creates an isolated context boundary for async handlers, forwarding all
+ * lifecycle events.
+ */
+export class ContextShadowOwner implements Owner {
+  readonly context: ContextNode;
+
+  constructor(private readonly target: Owner) {
+    // Inherit the context prototype chain so `useContext` still finds parent data
+    this.context = Object.create(target.context);
+  }
+
+  get parent() {
+    return this.target.parent;
+  }
+  get childOwners() {
+    return this.target.childOwners;
+  }
+  get debugName() {
+    return `Shadow(${this.target.debugName})`;
+  }
+  get disposed() {
+    return this.target.disposed;
+  }
+  get suspended() {
+    return this.target.suspended;
+  }
+
+  registerDisposal(disposal: DisposeFn) {
+    this.target.registerDisposal(disposal);
+  }
+  registerComponentDisposal(id: string, disposal: DisposeFn) {
+    this.target.registerComponentDisposal(id, disposal);
+  }
+  registerOnSuspend(onSuspend: SuspendFn) {
+    this.target.registerOnSuspend(onSuspend);
+  }
+  registerOnResume(onResume: ResumeFn) {
+    this.target.registerOnResume(onResume);
+  }
+  addChild(child: Owner) {
+    this.target.addChild(child);
+  }
+  removeChild(child: Owner) {
+    this.target.removeChild(child);
+  }
+  suspend() {
+    this.target.suspend();
+  }
+  resume() {
+    this.target.resume();
+  }
+
+  dispose() {
+    // Explicitly do absolutely nothing, just passin' thru.
+  }
+  [Symbol.dispose]() {}
+}
+
 const ownerStore = new AsyncLocalStorage<Owner | null>();
 
 export function getOwner(): Owner | null {
-  const currentOwner = ownerStore.getStore();
-  logger.verbose('getting current open owner', { currentOwner });
-  return currentOwner ?? null;
+  return ownerStore.getStore() ?? null;
 }
 
 export function getOwnerOrThrow(): Owner {
-  const owner = getOwner();
-  if (!owner) {
+  const openOwner = getOwner();
+  if (!openOwner) {
     throw new Error('No current owner. Were we called outside a menu context?');
   }
-  return owner;
+  return openOwner;
+}
+
+export function useDisposeOwnerFn(): DisposeFn | undefined {
+  const openOwner = getOwner();
+  return openOwner?.dispose.bind(openOwner);
+}
+
+export function disposeOwner(toDispose: Owner | null) {
+  toDispose?.dispose();
 }
 
 export function setCurrentOwner(newOwner: Owner | null): Owner | null {
@@ -165,21 +261,41 @@ export function setCurrentOwner(newOwner: Owner | null): Owner | null {
   return prev;
 }
 
-export function owner<T>(ownerFn: () => T, patchTarget?: PatchTarget): Owner {
-  logger.verbose(`creating a new owner with fn=${ownerFn}`);
-  const newOwner = new OwnerImpl(getOwner());
-  const prevOwner = setCurrentOwner(newOwner);
-  newOwner.patchTarget = prevOwner?.patchTarget ?? patchTarget;
-  prevOwner?.addChild(newOwner);
+interface OwnerOptions {
+  debugName?: string;
+}
 
-  runWithOwner(newOwner, ownerFn);
-  return newOwner;
+/**
+ * Run a function under a new owner.
+ * @param ownerFn
+ */
+export function owner<T>(
+  ownerFn: () => T,
+  options?: OwnerOptions & {
+    /**
+     * @default true
+     */
+    autoReparent?: boolean;
+  },
+): T {
+  const newOwner = createOwner(options?.autoReparent === false ? null : getOwner(), options);
+  return runWithOwner(newOwner, ownerFn);
 }
 
 export function createRootOwner(): Owner {
   return new OwnerImpl(null);
 }
 
-export function runWithOwner<T>(owner: Owner | null, ownerFn: () => T): T {
-  return ownerStore.run(owner, ownerFn);
+export function createOwner(parent: Owner | null, options?: OwnerOptions): Owner {
+  coreLog.verbose(`creating a new owner(${options?.debugName})`);
+  const newOwner = new OwnerImpl(parent);
+  if (options?.debugName) {
+    newOwner.debugName = options.debugName;
+  }
+  parent?.addChild(newOwner);
+  return newOwner;
+}
+
+export function runWithOwner<T>(withOwner: Owner | null, ownerFn: () => T): T {
+  return ownerStore.run(withOwner, ownerFn);
 }

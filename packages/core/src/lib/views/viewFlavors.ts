@@ -9,18 +9,20 @@ import {
   type TopLevelComponent,
   type TopLevelComponentData,
 } from 'discord.js';
-import type { REACTIVE_VIEW_SYMBOL } from './reactive/reactiveViewSymbol.js';
-import type { Signalish, WritableSignal } from '../reactivity/core/signals.js';
-import type { ViewElementNode } from '../dom/viewElementNode.js';
-import type { DisposeFn } from '../render/dispose.js';
-import type { Owner } from '../owners/owner.js';
-import type { ViewNodeKindBase, ViewNodeKind } from '../dom/viewNodeKind.js';
-import type { Slot } from '../Slot.js';
-import type { ViewNode } from '../dom/viewNode.js';
-import type { DeferredComponent } from '../render/deferredComponent.js';
 
+import type { Owner } from '../owners/owner.js';
+import type { Signalish } from '../reactivity/core/signals.js';
+import type { DisposeFn } from '../render/dispose.js';
+import type { REACTIVE_VIEW_SYMBOL } from './reactive/reactiveViewSymbol.js';
+
+/**
+ * @deprecated Please move to Cords instead.
+ */
 export type EmbedComponent = EmbedBuilder;
 
+/**
+ * @deprecated Please move to Cords instead.
+ */
 export type ViewComponent = ViewComponentKind;
 
 type ViewComponentKind =
@@ -33,8 +35,7 @@ type ViewComponentKind =
 
 export const IS_V2: unique symbol = Symbol('using v2 components');
 
-export type RenderedReactiveView =
-  RenderedReactiveViewV1 | RenderedReactiveViewV2;
+export type RenderedReactiveView = RenderedReactiveViewV1 | RenderedReactiveViewV2;
 
 interface RenderedReactiveViewBase {
   readonly [REACTIVE_VIEW_SYMBOL]: true;
@@ -46,8 +47,14 @@ interface RenderedReactiveViewBase {
 
 interface RenderedReactiveViewV1 extends RenderedReactiveViewBase {
   roots?: {
-    embeds?: ViewElementNode<EmbedComponent>;
-    components?: ViewElementNode<ViewComponent>;
+    embeds?: {
+      vdom: unknown[];
+      owner: Owner;
+    };
+    components?: {
+      vdom: unknown[];
+      owner: Owner;
+    };
   };
   lastRender?: ReactiveViewPayloadV1;
   factory: () => ReactiveViewPayloadV1;
@@ -55,7 +62,7 @@ interface RenderedReactiveViewV1 extends RenderedReactiveViewBase {
 
 interface RenderedReactiveViewV2 extends RenderedReactiveViewBase {
   [IS_V2]: true;
-  root?: ViewElementNode<ViewComponent>;
+  root?: unknown[];
   owner?: Owner;
   lastRender?: ReactiveViewPayloadV2;
   factory: () => ReactiveViewPayloadV2;
@@ -67,17 +74,26 @@ export function isRenderedReactiveViewV2(
   return IS_V2 in view;
 }
 
+/**
+ * @deprecated Please move to Cords instead.
+ */
 export type ReactiveViewPayload = ReactiveViewPayloadV1 | ReactiveViewPayloadV2;
 
+/**
+ * @deprecated Please move to Cords instead.
+ */
 export interface ReactiveViewPayloadV1 {
   ephemeral?: boolean;
   content?: string | Signalish<string>;
-  embeds?: () => ViewNodeKind;
-  components?: () => ViewNodeKind;
+  embeds?: () => unknown;
+  components?: () => unknown;
 }
 
-export type ReactiveViewPayloadV2 = ViewNodeKind;
+export type ReactiveViewPayloadV2 = unknown;
 
+/**
+ * @deprecated Please move to Cords instead.
+ */
 export interface ViewMessagePayload {
   flags?: MessageFlags;
   /** @deprecated Use flags instead. */
@@ -87,30 +103,11 @@ export interface ViewMessagePayload {
   components?: ViewComponent[];
 }
 
+/**
+ * @deprecated Please move to Cords instead.
+ */
 export interface MessageComponentCallback<
   T extends MessageComponentInteraction = MessageComponentInteraction,
 > {
   (callback: T): Promise<unknown> | unknown;
 }
-
-export interface IntrinsicViewProps {
-  /**
-   * @deprecated Use {@link flags} instead
-   */
-  ephemeral: boolean | false;
-  flags?: MessageFlags;
-}
-
-export type Primitive = string | number | boolean | null | undefined;
-
-export type Children<T extends ViewNodeKindBase> =
-  | Children<T>[]
-  | (() => Children<T>)
-  | DeferredComponent<Children<T>>
-  | WritableSignal<Children<T>>
-  | ViewNode<T>
-  | Slot<T>
-  | T[]
-  | T
-  | Primitive
-  | Element;

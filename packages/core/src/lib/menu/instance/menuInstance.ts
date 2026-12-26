@@ -1,52 +1,33 @@
+import { batch } from '@preact/signals-core';
 import {
   AwaitModalSubmitOptions,
   CollectedMessageInteraction,
   EmbedBuilder,
-  MessageActionRowComponentBuilder,
   MessageComponentBuilder,
+  MessageFlags,
+  MessageFlagsBitField,
   ModalBuilder,
   ModalSubmitInteraction,
   type RepliableInteraction,
 } from 'discord.js';
-import { type DefinedView, View } from '../../views/view.js';
-import type { PropsBase } from '../../views/viewDefinitionBase.js';
-import type { TimeoutEndReason } from '../../../util/CollectorUtil.js';
-import type { Synapse } from './synapse.js';
-import { Logger } from '../../../util/Logger.js';
-import { ClassViewProps } from '../../FunctionalMenuView.js';
-import type { IntrinsicMenuProps } from '../defineMenu.js';
-import type { DisposeFn, ResumeFn, SuspendFn } from '../../render/dispose.js';
-import {
-  BufferedPatchStatus,
-  InteractionPatcher,
-} from './interactionPatcher.js';
-import { CollectorService } from './collectorService.js';
-import { Navigation } from '../../Navigation.js';
-import { PatchTracker } from './patchTracker.js';
-import { NamedIdGenerator } from '../../ids/namedIdGenerator.js';
-import { ModalTracker } from './modalTracker.js';
-import {
-  PatchTarget,
-  type PatchTargetBitMask,
-  RenderingEngine,
-} from '../../RenderingEngine.js';
-import { Listener } from '../../../util/Listener.js';
-import { microtaskQueuer, type MicrotaskQueuer } from './microtaskQueuer.js';
-import { MenuContext } from './menuContext.js';
-import { assert, assertAndReturn } from '../../../util/Assertions.js';
-import type { ViewMessagePayload } from '../../views/viewFlavors.js';
-import { batch } from '@preact/signals-core';
-import { createRootOwner, getOwner, runWithOwner } from '../../owners/owner.js';
+
+import { PatchTarget, type PatchTargetBitMask } from '../../../framework/patchTarget.js';
+import { coreLog } from '../../../internal/coreLog.js';
+import { assert, assertAndReturn } from '../../../util/asserts.js';
+import { SingleEvent } from '../../../util/singleEvent.js';
+import { SYNAPSE_CONTEXT_ID } from '../../builtins/currentSynapse.js';
 import { AutoComponentId } from '../../components/autocomponents.js';
-import { TimeoutComponent, TimeoutEmbed } from '../../PrebuiltEmbeds.js';
-import { SYNAPSE_CONTEXT_ID } from '../../builtins/builtins.js';
-import { untracked } from '../../reactivity/untracked.js';
-import { ComponentDefinition } from '../../components/componentDefinition.js';
+import {
+  type AllowedComponentBuilders,
+  ComponentDefinition,
+} from '../../components/componentDefinition.js';
+import { NamedIdGenerator } from '../../ids/namedIdGenerator.js';
 import {
   ModalHandlingOptions,
   ModalOnSubmitHandler,
   ModalRepliableInteraction,
 } from '../../interactivity/modalHandling.js';
+import { createRootOwner, getOwner, runWithOwner } from '../../owners/owner.js';
 import {
   createComputed,
   createEffect,
@@ -56,23 +37,41 @@ import {
   SignalTuple,
   WritableSignal,
 } from '../../reactivity/core/signals.js';
+import { untracked } from '../../reactivity/untracked.js';
+import { ClassViewProps } from '../../views/classic/functionalClassViewDefinition.js';
+import { type DefinedView, View } from '../../views/view.js';
+
+import { CollectorService } from './collectorService.js';
+import { BufferedPatchStatusLegacy, InteractionPatcherLegacy } from './interactionPatcherLegacy.js';
+import { TimeoutComponent, TimeoutEmbed } from './legacyPrebuiltEmbeds.js';
+import { LegacyRenderingEngine } from './legacyRenderingEngine.js';
+import { LegacyViewNavigation } from './legacyViewNavigation.js';
+import { MenuContext } from './menuContext.js';
+import { type MicrotaskQueuer, microtaskQueuer } from './microtaskQueuer.js';
+import { ModalTracker } from './modalTracker.js';
+import { PatchTracker } from './patchTracker.js';
+
+import type { DisposeFn, ResumeFn, SuspendFn } from '../../render/dispose.js';
+import type { PropsBase } from '../../views/viewDefinitionBase.js';
+import type { ViewMessagePayload } from '../../views/viewFlavors.js';
+import type { IntrinsicMenuProps } from '../defineMenu.js';
 import type { MenuInstanceActions } from './menuInstanceActions.js';
+import type { Synapse } from './synapse.js';
 
 const DEFAULT_IDLE = 60_000;
 const DefaultProperties: IntrinsicMenuProps = {
   renderAfterHandledInteraction: true,
   idleTimeMs: DEFAULT_IDLE,
-  ephemeral: false,
 };
 const DefaultRenderOptions: RenderOptions = {
   forceReply: false,
 } as const;
 
 interface MenuControllerListeners {
-  onRender: Listener<void>;
-  onEnd: Listener<TimeoutEndReason | (string & {}) | null>;
-  onStop: Listener<string | null>;
-  onTimeout: Listener<TimeoutEndReason>;
+  onRender: SingleEvent<void>;
+  onEnd: SingleEvent<string | null>;
+  onStop: SingleEvent<string | null>;
+  onTimeout: SingleEvent<void>;
 }
 
 export interface RenderOptions<ViewIds extends string = string> {
@@ -84,13 +83,10 @@ export interface RenderOptions<ViewIds extends string = string> {
   view?: ViewIds;
 }
 
-export class MenuInstance<
-  ViewId extends string = string,
-  AllProps extends PropsBase = PropsBase,
->
+export class MenuInstance<ViewId extends string = string, AllProps extends PropsBase = PropsBase>
   implements Synapse, MenuInstanceActions
 {
-  private readonly logger = Logger.namespaced('MenuInstance');
+  private readonly logger = coreLog.namespaced('MenuInstance');
   private readonly rootOwner = createRootOwner();
 
   private readonly props: ClassViewProps & IntrinsicMenuProps;
@@ -99,19 +95,19 @@ export class MenuInstance<
   private readonly hangingComponentDisposals = new Map<string, DisposeFn>();
   private readonly views: Map<string, View<AllProps>>;
 
-  private readonly patcher: InteractionPatcher;
+  private readonly patcher: InteractionPatcherLegacy;
   private readonly collector: CollectorService;
-  private readonly navigation: Navigation;
+  private readonly navigation: LegacyViewNavigation;
   private readonly patchTracker: PatchTracker;
   private readonly componentIdGenerator: NamedIdGenerator;
 
   private readonly modalTracker = new ModalTracker();
-  private readonly renderer = new RenderingEngine(this.rootOwner);
+  private readonly renderer = new LegacyRenderingEngine(this.rootOwner);
   private readonly listeners: Readonly<MenuControllerListeners> = {
-    onRender: new Listener(),
-    onEnd: new Listener(),
-    onStop: new Listener(),
-    onTimeout: new Listener(),
+    onRender: new SingleEvent(),
+    onEnd: new SingleEvent(),
+    onStop: new SingleEvent(),
+    onTimeout: new SingleEvent(),
   };
 
   private readonly updateMicrotask: MicrotaskQueuer;
@@ -130,16 +126,12 @@ export class MenuInstance<
   ) {
     this.rootOwner.context[SYNAPSE_CONTEXT_ID] = this;
     this.views = new Map(registeredViews.map((v) => [v.id, v]));
-    this.props = buildProps(
-      this,
-      this.getView(initialViewId).defaults,
-      initialProps,
-    );
+    this.props = buildProps(this, initialProps as any, this.getView(initialViewId).defaults as any);
 
-    this.patcher = new InteractionPatcher(interaction, this.props);
+    this.patcher = new InteractionPatcherLegacy(interaction, this.props);
 
     this.collector = new CollectorService(this.listeners);
-    this.navigation = new Navigation(this.collector);
+    this.navigation = new LegacyViewNavigation(this.collector);
     this.patchTracker = new PatchTracker(this.renderer, this.collector);
     this.componentIdGenerator = new NamedIdGenerator('component', menuId);
 
@@ -163,13 +155,6 @@ export class MenuInstance<
       get lastCollectedInteraction() {
         return t.collector.lastCollected;
       },
-      get activeInteraction(): RepliableInteraction {
-        return t.patcher.interaction;
-      },
-      get isActivelyPatching(): boolean {
-        return t.patcher.isPatching();
-      },
-      initialInteraction: interaction,
       get idleTimeMs(): number {
         return t.idle;
       },
@@ -200,9 +185,7 @@ export class MenuInstance<
     this.listeners.onRender.do(callback, once);
   }
 
-  onEnd(
-    callback: (endReason: TimeoutEndReason | (string & {}) | null) => unknown,
-  ): void {
+  onEnd(callback: (endReason: string | null) => unknown): void {
     this.listeners.onEnd.do(callback);
   }
 
@@ -210,7 +193,7 @@ export class MenuInstance<
     this.listeners.onStop.do(callback);
   }
 
-  onTimeout(callback: (timeoutReason: TimeoutEndReason) => unknown): void {
+  onTimeout(callback: () => unknown): void {
     this.listeners.onTimeout.do(callback);
   }
 
@@ -248,7 +231,7 @@ export class MenuInstance<
     let payload: ViewMessagePayload | null = null;
     try {
       const targets = this.patchTracker.collectTargets();
-      this.logger.debug('targets in render microtask ->', targets);
+      this.logger.debug('targets in render microtask ->', { targets });
       payload = await this.render(targets);
     } catch (error: unknown) {
       this.logger.error('Error during update microtask', error);
@@ -270,10 +253,10 @@ export class MenuInstance<
     try {
       const result = await this.patcher.patch(payload, {});
       switch (result) {
-        case BufferedPatchStatus.Cancelled:
+        case BufferedPatchStatusLegacy.Cancelled:
           this.logger.debug('Update cancelled');
           break;
-        case BufferedPatchStatus.Completed:
+        case BufferedPatchStatusLegacy.Completed:
           this.logger.debug('Update complete');
           break;
       }
@@ -287,21 +270,30 @@ export class MenuInstance<
     const initialView = this.getView(options.view ?? this.initialViewId);
     assert(
       !('isSubView' in initialView) || !initialView.isSubView,
-      `Tried to render subview "${initialView.id}" directly. ` +
-        'Subviews must be swapped into.',
+      `Tried to render subview "${initialView.id}" directly. Subviews must be swapped into.`,
     );
     this.renderer.queueViewSwap(initialView as View, []);
     this.patcher.mountInteraction(this.getInteractionToPatch());
 
     const payload = await this.render(null);
     if (payload) {
+      const flags = payload.flags ? MessageFlagsBitField.resolve([payload.flags]) : 0;
+      if (
+        this.props.ephemeral ||
+        ((this.props.flags ? MessageFlagsBitField.resolve([this.props.flags]) : 0) &
+          MessageFlags.Ephemeral) !==
+          0
+      ) {
+        payload.flags = flags | MessageFlags.Ephemeral;
+      }
+
       try {
         const result = await this.patcher.patch(payload, {});
         switch (result) {
-          case BufferedPatchStatus.Cancelled:
+          case BufferedPatchStatusLegacy.Cancelled:
             this.logger.debug('Initial render cancelled');
             break;
-          case BufferedPatchStatus.Completed:
+          case BufferedPatchStatusLegacy.Completed:
             this.logger.debug('Initial render complete');
             break;
         }
@@ -341,10 +333,7 @@ export class MenuInstance<
       try {
         payload = await payload;
       } catch (error: unknown) {
-        this.logger.error(
-          'Error while resolving a promise returned from renderer',
-          error,
-        );
+        this.logger.error('Error while resolving a promise returned from renderer', error);
         payload = null;
         throw error;
       }
@@ -375,8 +364,7 @@ export class MenuInstance<
   }
 
   private getInteractionToPatch(): RepliableInteraction {
-    return this.props.renderAfterHandledInteraction &&
-      this.collector.lastCollected
+    return this.props.renderAfterHandledInteraction && this.collector.lastCollected
       ? this.collector.lastCollected
       : this.interaction;
   }
@@ -389,9 +377,7 @@ export class MenuInstance<
   private dispose(): void {
     this.disposed = true;
     this.logger.verbose('Disposing menu instance', { menuId: this.menuId });
-    this.logger.debug(
-      `Disposing ${this.hangingDisposals.length} hanging effect disposal(s)`,
-    );
+    this.logger.debug(`Disposing ${this.hangingDisposals.length} hanging effect disposal(s)`);
     for (const dispose of this.hangingDisposals) {
       dispose();
     }
@@ -411,14 +397,11 @@ export class MenuInstance<
       onTimeout: () => this.handleTimeout(),
       onCollect: (collected) => this.handleCollected(collected),
       filter: (i) =>
-        i.user.id === this.interaction.user.id &&
-        i.channelId === this.interaction.channelId,
+        i.user.id === this.interaction.user.id && i.channelId === this.interaction.channelId,
     });
   }
 
-  private async handlePrebuiltComponents(
-    collected: CollectedMessageInteraction,
-  ) {
+  private async handlePrebuiltComponents(collected: CollectedMessageInteraction) {
     const id = collected.customId;
     if (collected.isButton()) {
       switch (id as AutoComponentId) {
@@ -448,9 +431,7 @@ export class MenuInstance<
     await this.patcher.patch(payload, {});
   }
 
-  private async handleCollected(
-    collected: CollectedMessageInteraction,
-  ): Promise<void> {
+  private async handleCollected(collected: CollectedMessageInteraction): Promise<void> {
     if (await this.handlePrebuiltComponents(collected)) {
       return;
     }
@@ -460,23 +441,16 @@ export class MenuInstance<
     }
 
     // route to registered handler
-    const interactionCallback = this.collector.getComponentCallback(
-      collected.customId,
-    );
+    const interactionCallback = this.collector.getComponentCallback(collected.customId);
 
     if (!interactionCallback) {
-      this.logger.warn(
-        `MenuView: No handler defined for ${collected.customId}`,
-      );
+      this.logger.warn(`MenuView: No handler defined for ${collected.customId}`);
       return;
     }
 
     try {
       return void (await runWithOwner(this.rootOwner, async () =>
-        untracked(
-          async () =>
-            await batch(async () => await interactionCallback(collected)),
-        ),
+        untracked(async () => await batch(async () => await interactionCallback(collected))),
       ));
     } catch (e) {
       this.logger.error('Error during component interaction handle', {
@@ -519,13 +493,10 @@ export class MenuInstance<
       this.renderer.queueViewSwap(view as View, args);
     }
   }
-  component<
-    Builder extends MessageActionRowComponentBuilder,
-    Cached extends boolean = boolean,
-  >(definition: ComponentDefinition<Builder, Cached>): Builder {
-    const componentId = this.createComponentId(
-      definition.id || this.getNextUniqueComponentId(),
-    );
+  component<Builder extends AllowedComponentBuilders, Cached extends boolean = boolean>(
+    definition: ComponentDefinition<Builder, Cached>,
+  ): Builder {
+    const componentId = this.createComponentId(definition.id || this.getNextUniqueComponentId());
 
     definition.component.setCustomId(componentId);
 
@@ -539,14 +510,8 @@ export class MenuInstance<
     return definition.component;
   }
 
-  showModal(
-    interaction: ModalRepliableInteraction,
-    modal: ModalBuilder,
-  ): Promise<void>;
-  showModal(
-    interaction: ModalRepliableInteraction,
-    options: ModalHandlingOptions,
-  ): Promise<void>;
+  showModal(interaction: ModalRepliableInteraction, modal: ModalBuilder): Promise<void>;
+  showModal(interaction: ModalRepliableInteraction, options: ModalHandlingOptions): Promise<void>;
   async showModal(
     interaction: ModalRepliableInteraction,
     modalOrOptions: ModalBuilder | ModalHandlingOptions,
@@ -579,9 +544,8 @@ export class MenuInstance<
     let response;
     try {
       response = await interaction.awaitModalSubmit(options);
-    } catch (e) {
-      this.logger.info('Modal ended without receiving a response.');
-      this.logger.verbose(e);
+    } catch (e: unknown) {
+      this.logger.error('Modal ended without receiving a response.', e);
       this.modalTracker.flush();
       return null;
     }
@@ -610,9 +574,7 @@ export class MenuInstance<
 
     let callbackResult;
     try {
-      callbackResult = runWithOwner(this.rootOwner, () =>
-        batch(() => callback(response)),
-      );
+      callbackResult = runWithOwner(this.rootOwner, () => batch(() => callback(response)));
     } catch (e) {
       this.logger.error('Error during onModalSubmit', {
         customId: response.customId,
@@ -648,10 +610,7 @@ export class MenuInstance<
   }
 
   setIdleSec(idleSeconds: number): void {
-    assert(
-      idleSeconds > 0,
-      `Idle time must be greater than 0 seconds, got [${idleSeconds}].`,
-    );
+    assert(idleSeconds > 0, `Idle time must be greater than 0 seconds, got [${idleSeconds}].`);
     this.setIdleMs(idleSeconds * 1_000);
   }
 
@@ -695,39 +654,24 @@ export class MenuInstance<
   createSignal<T>(initialValue: T): SignalTuple<T>;
   createSignal<T>(
     fnOrValue: T | undefined = undefined,
-    patchTarget = PatchTarget.None,
   ): SignalTuple<T | undefined> | SignalTuple<T> {
-    const s = createSignal(fnOrValue, patchTarget);
-    if (patchTarget !== PatchTarget.None) {
-      this.createEffect(() => void s.get(), patchTarget);
-    }
-    return s.split();
+    return createSignal(fnOrValue).split();
   }
 
   createWritableSignal<T>(): WritableSignal<T | undefined>;
-  createWritableSignal<T>(
-    initialValue: undefined,
-  ): WritableSignal<T | undefined>;
+  createWritableSignal<T>(initialValue: undefined): WritableSignal<T | undefined>;
   createWritableSignal<T>(initialValue: T): WritableSignal<T>;
   createWritableSignal<T>(
     initialValue: T | undefined = undefined,
-    patchTarget = PatchTarget.None,
   ): WritableSignal<T | undefined> | WritableSignal<T> {
-    const s = createSignal(initialValue, patchTarget);
-    if (patchTarget !== PatchTarget.None) {
-      this.createEffect(() => void s.get(), patchTarget);
-    }
-    return s;
+    return createSignal(initialValue);
   }
 
   createComputed<T>(fn: () => T): Signal<T> {
     return createComputed(fn);
   }
 
-  createEffect(
-    fn: EffectFn,
-    patchTarget: PatchTarget = PatchTarget.None,
-  ): DisposeFn {
+  createEffect(fn: EffectFn, patchTarget: PatchTarget = PatchTarget.None): DisposeFn {
     const menuEffect = (): void | DisposeFn => {
       const dispose = fn();
       this.addPatchTargets(patchTarget);
@@ -749,26 +693,16 @@ export class MenuInstance<
     Props extends (ViewDef extends DefinedView<infer P> ? P : never),
   >(view: ViewDef, props: Props): void {
     const currentView = this.renderer.getCurrentView();
-    assert(
-      currentView,
-      'Tried to navigate before initial render in a reactive view.',
-    );
+    assert(currentView, 'Tried to navigate before initial render in a reactive view.');
     if (this.renderer.isCurrentViewReactive()) {
       const reactivePayload = this.renderer.getReactivePayload();
-      assert(
-        reactivePayload,
-        'Tried to navigate before initial render in a reactive view.',
-      );
+      assert(reactivePayload, 'Tried to navigate before initial render in a reactive view.');
       reactivePayload.owner?.suspend();
       this.navigation.push(currentView, reactivePayload);
     } else {
       this.navigation.push(currentView);
     }
-    this.renderer.queueViewSwapWithProps(
-      view as View,
-      props,
-      /** skipCache= */ true,
-    );
+    this.renderer.queueViewSwapWithProps(view as View, props, /** skipCache= */ true);
   }
 
   goBack(): void {
@@ -810,10 +744,10 @@ export class MenuInstance<
   }
 }
 
-function buildProps<AllProps extends PropsBase>(
-  instance: MenuInstance<string, AllProps>,
-  initProps: PropsBase,
-  initialViewDefaults: PropsBase,
+function buildProps(
+  instance: MenuInstance<any, any>,
+  initProps: PropsBase & IntrinsicMenuProps,
+  initialViewDefaults: PropsBase & IntrinsicMenuProps,
 ): ClassViewProps & IntrinsicMenuProps {
   return {
     ...DefaultProperties,
