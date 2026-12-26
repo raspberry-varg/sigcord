@@ -13,7 +13,7 @@ type Registry = Map<string, Cord>;
 
 let registry: Registry;
 export function getActiveCords(): Registry {
-  // Lazy to allow the end-user to configure if they want HMR support.
+  // Lazy to allow the end-user to configure HMR support.
   if (registry) return registry;
 
   const hmr = isDev && getConfig().supportHotReloading;

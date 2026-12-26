@@ -41,7 +41,7 @@ export function enhanceErrorWithComponentStack(error: unknown, errorOwner: Owner
 
   return Object.defineProperty(error, COMPONENT_STACK_APPLIED, {
     value: true,
-    enumerable: false, // Keeps console.log clean
+    enumerable: false,
     writable: false,
     configurable: false,
   });
