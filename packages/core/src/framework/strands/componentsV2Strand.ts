@@ -46,7 +46,7 @@ export class ComponentsV2Strand extends Strand {
       flags: MessageFlags.IsComponentsV2,
       components: runWithOwner(
         this.rootOwner,
-        () => flatten(this.vdom, isDev ? 'Root' : undefined) as TopLevelComponent[],
+        () => [flatten(this.vdom, isDev ? 'Root' : undefined)] as TopLevelComponent[],
       ),
     };
   }

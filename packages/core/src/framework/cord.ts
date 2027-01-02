@@ -25,6 +25,7 @@ import type { InteractionMiddleware } from './interactionMiddleware.js';
 import type { Payload } from './payload.js';
 import type { Strand } from './strands/strand.js';
 import type { StrandFactory } from './strands/strandFactory.js';
+import { assert } from '../util/asserts.js';
 
 export type BuiltInCloseReasons =
   | 'MANUAL_CLOSE'
@@ -177,6 +178,9 @@ export class Cord implements CordAPI {
         payload.flags = MessageFlags.Ephemeral;
       }
     }
+
+    assert(payload.embeds == null || Array.isArray(payload.embeds), `embeds must be unset or an array. Got ${typeof payload.embeds}`);
+    assert(payload.components == null || Array.isArray(payload.components), `components must be unset or an array. Got ${typeof payload.components}`);
 
     this.resetIdleTimer();
     let response = await this.dispatchPayload(payload, PatchType.Create, interaction);
